@@ -117,11 +117,11 @@ export default function App() {
   useSpeechRecognitionEvent('start', () => setOuvindo(true));
   useSpeechRecognitionEvent('end', () => setOuvindo(false));
   useSpeechRecognitionEvent('result', (event) => {
-  const transcript = event.results[0]?.transcript ?? '';
-  setMensagem(transcript);
-  if (event.isFinal && transcript.trim()) {
-    void enviarMensagemRef.current(transcript.trim());
-  }
+    const transcript = event.results[0]?.transcript ?? '';
+    setMensagem(transcript);
+    if (event.isFinal && transcript.trim()) {
+      void enviarMensagemRef.current(transcript.trim());
+    }
   });
   useSpeechRecognitionEvent('error', (event) => {
     console.warn('Erro no reconhecimento de voz:', event.error, event.message);
@@ -245,7 +245,7 @@ export default function App() {
     });
 
     if (providers.length === 0) {
-      Alert.alert('Erro 🔑', 'Nenhuma chave de IA configurada no .env.');
+      Alert.alert('Erro 🔑', 'Nenhuma chave de IA configurada no ambiente.');
       return;
     }
 
@@ -288,11 +288,11 @@ export default function App() {
       console.log('Resposta gerada por:', provedor);
       setHistorico([...novoHistorico, { autor: 'gemini', texto: respostaIA }]);
       falarTexto(respostaIA);
-    } catch (error) {
+    } catch (error: any) {
       console.error('Erro no fallback de IA:', error);
       Alert.alert(
         'Erro na Conexão 🌐',
-        'Não consegui falar com a IA agora. Tente novamente em instantes.'
+        error?.message || 'Não consegui falar com a IA agora. Tente novamente em instantes.'
       );
     } finally {
       setCarregandoResposta(false);
@@ -300,8 +300,8 @@ export default function App() {
   };
 
   useEffect(() => {
-  enviarMensagemRef.current = enviarMensagem;
-});
+    enviarMensagemRef.current = enviarMensagem;
+  });
 
   if (carregandoPerfil) {
     return (

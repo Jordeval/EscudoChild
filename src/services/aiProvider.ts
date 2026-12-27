@@ -44,7 +44,7 @@ export function criarProviders(keys: {
   const providers: ProviderConfig[] = [];
 
   if (keys.geminiKey) {
-    const modelosGemini = ['gemini-3.8-flash', 'gemini-3.5-flash-lite'];
+    const modelosGemini = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
 
     for (const modelo of modelosGemini) {
       providers.push({

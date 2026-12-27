@@ -4,9 +4,8 @@
     "slug": "EscudoChild",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/images/robot-icon-girl.jpg",
+    "icon": "./assets/images/robot-icon-girl.png",
     "userInterfaceStyle": "light",
-    "newArchEnabled": false,
     "scheme": "escudochild",
     "ios": {
       "supportsTablet": true,
@@ -18,7 +17,7 @@
     "android": {
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
-        "foregroundImage": "./assets/images/robot-icon-girl.jpg"
+        "foregroundImage": "./assets/images/robot-icon-girl.png"
       },
       "predictiveBackGestureEnabled": false,
       "permissions": [
@@ -28,7 +27,7 @@
     },
     "web": {
       "output": "static",
-      "favicon": "./assets/images/robot-icon-girl.jpg"
+      "favicon": "./assets/images/robot-icon-girl.png"
     },
     "plugins": [
       "expo-router",
@@ -36,7 +35,7 @@
         "expo-splash-screen",
         {
           "backgroundColor": "#208AEF",
-          "image": "./assets/images/icon.png",
+          "image": "./assets/images/robot-icon-girl.png",
           "imageWidth": 120
         }
       ],
