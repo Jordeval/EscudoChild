@@ -57,3 +57,6 @@ Para verificar regras de lint e tipagem TypeScript:
 
 npm run lint
 npx tsc --noEmit
+
+📄 Autor
+Jordeval Balbino Ribeiro Filho — GitHub · LinkedIn
