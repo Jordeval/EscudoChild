@@ -27,6 +27,16 @@ Um aplicativo móvel desenvolvido em **React Native / Expo** que funciona como u
 
 ---
 
+## 📱 Build APK (preview) e Qualidade
+
+Conferir variáveis: eas env:list --environment preview
+
+Gerar APK: eas build --platform android --profile preview --clear-cache
+
+Diagnóstico: npx expo-doctor, npm run lint e npx tsc --noEmit
+
+---
+
 ## ⚙️ Pré-requisitos e Instalação
 
 Certifique-se de ter instalado em sua máquina:
