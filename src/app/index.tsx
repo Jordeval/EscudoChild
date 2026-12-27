@@ -15,25 +15,89 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Speech from 'expo-speech';
+import {
+  ExpoSpeechRecognitionModule,
+  useSpeechRecognitionEvent,
+} from 'expo-speech-recognition';
 import Constants from 'expo-constants';
+import { criarProviders, gerarRespostaComFallback } from '@/services/aiProvider';
 
 interface Mensagem {
   autor: 'usuario' | 'gemini';
   texto: string;
 }
 
-// Função segura para buscar a chave da API (local ou via EAS)
-const getGeminiApiKey = () => {
-  return (
-    process.env.EXPO_PUBLIC_GEMINI_API_KEY ||
-    (Constants.expoConfig?.extra as any)?.EXPO_PUBLIC_GEMINI_API_KEY ||
-    ''
-  );
+const formatarDataNascimento = (valor: string) => {
+  const digitos = valor.replace(/\D/g, '').slice(0, 8);
+  if (digitos.length <= 2) return digitos;
+  if (digitos.length <= 4) return `${digitos.slice(0, 2)}/${digitos.slice(2)}`;
+  return `${digitos.slice(0, 2)}/${digitos.slice(2, 4)}/${digitos.slice(4)}`;
 };
+
+const parseDataNascimento = (dataStr: string): Date | null => {
+  const match = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(dataStr.trim());
+  if (!match) return null;
+
+  const dia = Number(match[1]);
+  const mes = Number(match[2]);
+  const ano = Number(match[3]);
+  if (mes < 1 || mes > 12 || dia < 1 || dia > 31) return null;
+
+  const data = new Date(ano, mes - 1, dia);
+  if (
+    data.getFullYear() !== ano ||
+    data.getMonth() !== mes - 1 ||
+    data.getDate() !== dia
+  ) {
+    return null;
+  }
+
+  const hoje = new Date();
+  const hojeSemHora = new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate());
+  if (data > hojeSemHora) return null;
+
+  return data;
+};
+
+const calcularIdade = (dataNascimento: string, idadeLegada?: string): number | null => {
+  const nasc = parseDataNascimento(dataNascimento);
+  if (nasc) {
+    const hoje = new Date();
+    let idade = hoje.getFullYear() - nasc.getFullYear();
+    const mesDiff = hoje.getMonth() - nasc.getMonth();
+    if (mesDiff < 0 || (mesDiff === 0 && hoje.getDate() < nasc.getDate())) {
+      idade--;
+    }
+    return Math.max(0, idade);
+  }
+
+  if (idadeLegada) {
+    const num = Number(idadeLegada);
+    if (!Number.isNaN(num) && num >= 0) return num;
+  }
+
+  return null;
+};
+
+const getGeminiApiKey = () =>
+  process.env.EXPO_PUBLIC_GEMINI_API_KEY ||
+  (Constants.expoConfig?.extra as any)?.EXPO_PUBLIC_GEMINI_API_KEY ||
+  '';
+
+const getOpenRouterApiKey = () =>
+  process.env.EXPO_PUBLIC_OPENROUTER_API_KEY ||
+  (Constants.expoConfig?.extra as any)?.EXPO_PUBLIC_OPENROUTER_API_KEY ||
+  '';
+
+const getGroqApiKey = () =>
+  process.env.EXPO_PUBLIC_GROQ_API_KEY ||
+  (Constants.expoConfig?.extra as any)?.EXPO_PUBLIC_GROQ_API_KEY ||
+  '';
 
 export default function App() {
   const [nome, setNome] = useState('');
-  const [idade, setIdade] = useState('');
+  const [dataNascimento, setDataNascimento] = useState('');
+  const [idadeLegada, setIdadeLegada] = useState('');
   const [interesses, setInteresses] = useState('');
   const [perfilSalvo, setPerfilSalvo] = useState(false);
   const [carregandoPerfil, setCarregandoPerfil] = useState(true);
@@ -42,47 +106,83 @@ export default function App() {
   const [historico, setHistorico] = useState<Mensagem[]>([]);
   const [carregandoResposta, setCarregandoResposta] = useState(false);
   const [falando, setFalando] = useState(false);
+  const [ouvindo, setOuvindo] = useState(false);
 
   const inputRef = useRef<TextInput>(null);
+  const scrollViewRef = useRef<ScrollView>(null);
+
+  const idadeAtual = calcularIdade(dataNascimento, idadeLegada);
+  const enviarMensagemRef = useRef<(textoInput?: string) => Promise<void>>(async () => {});
+
+  useSpeechRecognitionEvent('start', () => setOuvindo(true));
+  useSpeechRecognitionEvent('end', () => setOuvindo(false));
+  useSpeechRecognitionEvent('result', (event) => {
+  const transcript = event.results[0]?.transcript ?? '';
+  setMensagem(transcript);
+  if (event.isFinal && transcript.trim()) {
+    void enviarMensagemRef.current(transcript.trim());
+  }
+  });
+  useSpeechRecognitionEvent('error', (event) => {
+    console.warn('Erro no reconhecimento de voz:', event.error, event.message);
+    setOuvindo(false);
+  });
 
   useEffect(() => {
-    carregarPerfilSalvo();
+    let ativo = true;
+
+    (async () => {
+      try {
+        const perfilJson = await AsyncStorage.getItem('@perfil_crianca');
+        if (!ativo || perfilJson === null) return;
+        const perfil = JSON.parse(perfilJson);
+        setNome(perfil.nome || '');
+        setDataNascimento(perfil.dataNascimento || '');
+        setIdadeLegada(perfil.idade ? String(perfil.idade) : '');
+        setInteresses(perfil.interesses || '');
+        setPerfilSalvo(Boolean(perfil.nome && (perfil.dataNascimento || perfil.idade)));
+      } catch (e) {
+        console.error('Erro ao carregar perfil:', e);
+      } finally {
+        if (ativo) setCarregandoPerfil(false);
+      }
+    })();
+
+    return () => {
+      ativo = false;
+    };
   }, []);
 
-  const carregarPerfilSalvo = async () => {
-    try {
-      const perfilJson = await AsyncStorage.getItem('@perfil_crianca');
-      if (perfilJson !== null) {
-        const perfil = JSON.parse(perfilJson);
-        setNome(perfil.nome);
-        setIdade(perfil.idade);
-        setInteresses(perfil.interesses || '');
-        setPerfilSalvo(true);
-      }
-    } catch (e) {
-      console.error('Erro ao carregar perfil:', e);
-    } finally {
-      setCarregandoPerfil(false);
-    }
-  };
-
   const salvarPerfil = async () => {
-    if (!nome.trim() || !idade.trim()) {
-      Alert.alert('Atenção 🌟', 'Por favor, preencha o nome e a idade da criança.');
+    const nascValida = parseDataNascimento(dataNascimento);
+    if (!nome.trim() || !nascValida) {
+      Alert.alert(
+        'Atenção 🌟',
+        'Preencha o nome e uma data de nascimento válida (DD/MM/AAAA).'
+      );
       return;
     }
 
-    const perfil = { nome, idade, interesses };
+    const idadeCalculada = calcularIdade(dataNascimento) ?? 0;
+    const perfil = {
+      nome: nome.trim(),
+      dataNascimento: dataNascimento.trim(),
+      idade: idadeCalculada,
+      interesses: interesses.trim(),
+    };
+
     try {
       await AsyncStorage.setItem('@perfil_crianca', JSON.stringify(perfil));
+      setIdadeLegada(String(idadeCalculada));
       setPerfilSalvo(true);
-    } catch (e) {
+    } catch {
       Alert.alert('Erro 😅', 'Não foi possível salvar o perfil.');
     }
   };
 
   const editarPerfil = async () => {
     Speech.stop();
+    if (ouvindo) ExpoSpeechRecognitionModule.stop();
     setPerfilSalvo(false);
   };
 
@@ -104,10 +204,33 @@ export default function App() {
     setFalando(false);
   };
 
-  const acionarVozTeclado = () => {
+  const alternarMicrofone = async () => {
     pararAudio();
-    if (inputRef.current) {
-      inputRef.current.focus();
+
+    if (ouvindo) {
+      ExpoSpeechRecognitionModule.stop();
+      return;
+    }
+
+    try {
+      const result = await ExpoSpeechRecognitionModule.requestPermissionsAsync();
+      if (!result.granted) {
+        Alert.alert(
+          'Permissão necessária 🎤',
+          'Permita o uso do microfone para falar com o aplicativo.'
+        );
+        return;
+      }
+
+      setMensagem('');
+      ExpoSpeechRecognitionModule.start({
+        lang: 'pt-BR',
+        interimResults: true,
+        continuous: false,
+      });
+    } catch (e) {
+      console.error('Erro ao iniciar microfone:', e);
+      inputRef.current?.focus();
     }
   };
 
@@ -115,9 +238,14 @@ export default function App() {
     const textoParaEnviar = textoInput || mensagem;
     if (!textoParaEnviar.trim() || carregandoResposta) return;
 
-    const apiKey = getGeminiApiKey();
-    if (!apiKey) {
-      Alert.alert('Erro 🔑', 'Chave EXPO_PUBLIC_GEMINI_API_KEY não encontrada.');
+    const providers = criarProviders({
+      geminiKey: getGeminiApiKey(),
+      groqKey: getGroqApiKey(),
+      openRouterKey: getOpenRouterApiKey(),
+    });
+
+    if (providers.length === 0) {
+      Alert.alert('Erro 🔑', 'Nenhuma chave de IA configurada no .env.');
       return;
     }
 
@@ -125,64 +253,55 @@ export default function App() {
     setMensagem('');
     Keyboard.dismiss();
 
-    const novoHistorico: Mensagem[] = [...historico, { autor: 'usuario', texto: textoParaEnviar.trim() }];
+    const novoHistorico: Mensagem[] = [
+      ...historico,
+      { autor: 'usuario', texto: textoParaEnviar.trim() },
+    ];
     setHistorico(novoHistorico);
     setCarregandoResposta(true);
+
+    const idadeParaPrompt = idadeAtual ?? 7;
 
     try {
       const systemInstruction = `
         Você é um assistente virtual educativo, seguro, amigável e protetor para crianças.
-        Você está conversando com ${nome}, que tem ${idade} anos.
+        Você está conversando com ${nome}, que tem ${idadeParaPrompt} anos.
         ${interesses ? `Interesses informados: ${interesses}.` : ''}
 
         REGRAS IMPERATIVAS:
         1. Responda em português simples, amigável e educativo.
         2. Mantenha frases relativamente curtas e diretas para que possam ser ouvidas em voz alta por uma criança.
-        3. Nunca aborde conteúdos violentos, adultos ou inadequados para ${idade} anos.
+        3. Nunca aborde conteúdos violentos, adultos ou inadequados para ${idadeParaPrompt} anos.
       `;
 
-      const response = await fetch(
-        'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent',
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-goog-api-key': apiKey.trim(),
-          },
-          body: JSON.stringify({
-            system_instruction: {
-              parts: [{ text: systemInstruction }],
-            },
-            contents: [
-              {
-                parts: [{ text: textoParaEnviar.trim() }],
-              },
-            ],
-          }),
-        }
-      );
+      const historicoParaApi = novoHistorico.slice(-12).map((m) => ({
+        autor: m.autor === 'usuario' ? ('usuario' as const) : ('ia' as const),
+        texto: m.texto,
+      }));
 
-      const data = await response.json();
+      const { texto: respostaIA, provedor } = await gerarRespostaComFallback({
+        systemInstruction,
+        historico: historicoParaApi,
+        providers,
+      });
 
-      if (!response.ok) {
-        throw new Error(data?.error?.message || `Erro HTTP ${response.status}`);
-      }
-
-      const respostaIA =
-        data?.candidates?.[0]?.content?.parts?.[0]?.text || 'Não consegui entender, pode repetir?';
-
+      console.log('Resposta gerada por:', provedor);
       setHistorico([...novoHistorico, { autor: 'gemini', texto: respostaIA }]);
       falarTexto(respostaIA);
-    } catch (error: any) {
-      console.error('Erro na chamada do Gemini:', error);
+    } catch (error) {
+      console.error('Erro no fallback de IA:', error);
       Alert.alert(
         'Erro na Conexão 🌐',
-        error?.message || 'Não foi possível se conectar com o Gemini. Verifique sua chave API.'
+        'Não consegui falar com a IA agora. Tente novamente em instantes.'
       );
     } finally {
       setCarregandoResposta(false);
     }
   };
+
+  useEffect(() => {
+  enviarMensagemRef.current = enviarMensagem;
+});
 
   if (carregandoPerfil) {
     return (
@@ -193,6 +312,8 @@ export default function App() {
   }
 
   if (!perfilSalvo) {
+    const previaIdade = calcularIdade(dataNascimento, idadeLegada);
+
     return (
       <SafeAreaView style={styles.safeAreaConfig}>
         <ScrollView contentContainerStyle={styles.formContainer}>
@@ -215,15 +336,19 @@ export default function App() {
               onChangeText={setNome}
             />
 
-            <Text style={styles.label}>🎂 Idade:</Text>
+            <Text style={styles.label}>🎂 Data de nascimento (DD/MM/AAAA):</Text>
             <TextInput
               style={styles.input}
-              placeholder="Ex: 7"
+              placeholder="Ex: 15/06/2018"
               placeholderTextColor="#999"
               keyboardType="numeric"
-              value={idade}
-              onChangeText={setIdade}
+              maxLength={10}
+              value={dataNascimento}
+              onChangeText={(texto) => setDataNascimento(formatarDataNascimento(texto))}
             />
+            {previaIdade !== null && (
+              <Text style={styles.previaIdade}>Idade calculada: {previaIdade} anos</Text>
+            )}
 
             <Text style={styles.label}>🎈 Interesses (Opcional):</Text>
             <TextInput
@@ -247,8 +372,10 @@ export default function App() {
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        {/* Barra Superior Divertida */}
+      <KeyboardAvoidingView
+        style={styles.container}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
         <View style={styles.topBar}>
           <View style={styles.perfilInfoContainer}>
             <View style={styles.avatarCrianca}>
@@ -256,7 +383,9 @@ export default function App() {
             </View>
             <View>
               <Text style={styles.nomePerfil}>{nome}</Text>
-              <Text style={styles.idadePerfil}>🌟 {idade} anos</Text>
+              <Text style={styles.idadePerfil}>
+                🌟 {idadeAtual !== null ? `${idadeAtual} anos` : 'Idade não informada'}
+              </Text>
             </View>
           </View>
 
@@ -272,8 +401,12 @@ export default function App() {
           </View>
         </View>
 
-        {/* Área de Chat */}
-        <ScrollView style={styles.chatArea} contentContainerStyle={styles.chatContent}>
+        <ScrollView
+          ref={scrollViewRef}
+          style={styles.chatArea}
+          contentContainerStyle={styles.chatContent}
+          onContentSizeChange={() => scrollViewRef.current?.scrollToEnd({ animated: true })}
+        >
           {historico.length === 0 ? (
             <View style={styles.boasVindas}>
               <Text style={styles.emojiBoasVindas}>🤖✨</Text>
@@ -311,7 +444,10 @@ export default function App() {
                   </Text>
 
                   {item.autor === 'gemini' && (
-                    <TouchableOpacity style={styles.botaoOuvirNovamente} onPress={() => falarTexto(item.texto)}>
+                    <TouchableOpacity
+                      style={styles.botaoOuvirNovamente}
+                      onPress={() => falarTexto(item.texto)}
+                    >
                       <Text style={styles.textoOuvirNovamente}>🔊 Escutar de novo</Text>
                     </TouchableOpacity>
                   )}
@@ -333,11 +469,16 @@ export default function App() {
           )}
         </ScrollView>
 
-        {/* Área dos Botões e Input */}
         <View style={styles.inputArea}>
-          <TouchableOpacity style={styles.botaoMicrofoneGrande} onPress={acionarVozTeclado}>
-            <Text style={styles.textoIconeMicrofone}>🎤</Text>
-            <Text style={styles.textoBotaoMicrofone}>FALAR COM A VOZ DO TECLADO</Text>
+          <TouchableOpacity
+            style={[styles.botaoMicrofoneGrande, ouvindo && styles.botaoMicrofoneAtivo]}
+            onPress={alternarMicrofone}
+            disabled={carregandoResposta}
+          >
+            <Text style={styles.textoIconeMicrofone}>{ouvindo ? '🔴' : '🎤'}</Text>
+            <Text style={[styles.textoBotaoMicrofone, ouvindo && styles.textoBotaoMicrofoneAtivo]}>
+              {ouvindo ? 'OUVINDO... TOQUE PARA PARAR' : 'TOQUE E FALE COMIGO'}
+            </Text>
           </TouchableOpacity>
 
           <View style={styles.campoTextoContainer}>
@@ -367,13 +508,23 @@ const styles = StyleSheet.create({
   safeAreaConfig: { flex: 1, backgroundColor: '#E0F7FA' },
   safeArea: { flex: 1, backgroundColor: '#cb85fa' },
   container: { flex: 1, backgroundColor: '#F4F7FE' },
-  centerContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#F4F7FE' },
-  
+  centerContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: '#F4F7FE',
+  },
   formContainer: { padding: 24, alignItems: 'center' },
   topoConfigIcone: { flexDirection: 'row', alignItems: 'center', marginBottom: 6 },
   emojiDecoracao: { fontSize: 32, marginRight: 8 },
   tituloHeader: { fontSize: 26, fontWeight: 'bold', color: '#102A43' },
-  subtituloHeader: { fontSize: 15, color: '#486581', textAlign: 'center', marginBottom: 20, lineHeight: 22 },
+  subtituloHeader: {
+    fontSize: 15,
+    color: '#486581',
+    textAlign: 'center',
+    marginBottom: 20,
+    lineHeight: 22,
+  },
   cardForm: {
     backgroundColor: '#FFFFFF',
     borderRadius: 24,
@@ -395,6 +546,13 @@ const styles = StyleSheet.create({
     color: '#102A43',
     marginBottom: 16,
   },
+  previaIdade: {
+    marginTop: -8,
+    marginBottom: 16,
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#2B8A3E',
+  },
   textArea: { height: 80, textAlignVertical: 'top' },
   botaoSalvar: {
     backgroundColor: '#FF6B6B',
@@ -409,7 +567,6 @@ const styles = StyleSheet.create({
     elevation: 3,
   },
   textoBotao: { color: '#FFF', fontSize: 17, fontWeight: 'bold' },
-
   topBar: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -449,14 +606,12 @@ const styles = StyleSheet.create({
     borderRadius: 16,
   },
   textoEditar: { color: '#102A43', fontWeight: '700', fontSize: 13 },
-
   chatArea: { flex: 1, backgroundColor: '#F4F7FE' },
   chatContent: { padding: 16, paddingBottom: 20 },
   boasVindas: { alignItems: 'center', marginTop: 40, paddingHorizontal: 20 },
   emojiBoasVindas: { fontSize: 50, marginBottom: 12 },
   textoBoasVindas: { fontSize: 24, fontWeight: 'bold', color: '#102A43', marginBottom: 8 },
   subBoasVindas: { fontSize: 15, color: '#486581', textAlign: 'center', lineHeight: 22 },
-
   balaoWrapper: { flexDirection: 'row', marginBottom: 16, alignItems: 'flex-end' },
   balaoWrapperUsuario: { justifyContent: 'flex-end' },
   balaoWrapperGemini: { justifyContent: 'flex-start' },
@@ -498,7 +653,6 @@ const styles = StyleSheet.create({
     alignSelf: 'flex-start',
   },
   textoOuvirNovamente: { color: '#4D96FF', fontSize: 12, fontWeight: 'bold' },
-
   inputArea: {
     padding: 12,
     backgroundColor: '#FFFFFF',
@@ -527,8 +681,12 @@ const styles = StyleSheet.create({
     shadowRadius: 5,
     elevation: 3,
   },
+  botaoMicrofoneAtivo: {
+    backgroundColor: '#FF5252',
+  },
   textoIconeMicrofone: { fontSize: 20, marginRight: 8 },
   textoBotaoMicrofone: { color: '#ca068f', fontSize: 14, fontWeight: 'bold' },
+  textoBotaoMicrofoneAtivo: { color: '#FFFFFF' },
   campoTextoContainer: {
     flexDirection: 'row',
     width: '100%',
